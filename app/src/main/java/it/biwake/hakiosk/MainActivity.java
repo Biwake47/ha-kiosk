@@ -29,6 +29,7 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.TextView;
 import android.widget.Toast;
 
 public class MainActivity extends Activity implements MotionDetector.Listener {
@@ -47,6 +48,7 @@ public class MainActivity extends Activity implements MotionDetector.Listener {
     private WebView web;
     private View sleepOverlay;
     private View indicator;
+    private TextView levelText;
     private MotionDetector motion;
 
     private String loadedUrl;
@@ -99,6 +101,16 @@ public class MainActivity extends Activity implements MotionDetector.Listener {
         lp.setMargins(0, 0, dp(10), dp(10));
         root.addView(indicator, lp);
 
+        levelText = new TextView(this);
+        levelText.setTextColor(Color.WHITE);
+        levelText.setTextSize(12);
+        levelText.setBackgroundColor(Color.argb(160, 0, 0, 0));
+        levelText.setPadding(dp(6), dp(2), dp(6), dp(2));
+        levelText.setVisibility(View.GONE);
+        FrameLayout.LayoutParams tlp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.END);
+        tlp.setMargins(0, 0, dp(32), dp(8));
+        root.addView(levelText, tlp);
+
         setContentView(root);
 
         motion = new MotionDetector(this, this);
@@ -118,6 +130,8 @@ public class MainActivity extends Activity implements MotionDetector.Listener {
         web.onResume();
 
         motion.setSensitivity(prefs.sensitivity());
+        levelText.setVisibility(prefs.showIndicator() && prefs.motionEnabled() ? View.VISIBLE : View.GONE);
+        levelText.setText("movimento: in attesa della fotocamera");
         startMotionIfAllowed();
 
         wake();
@@ -300,6 +314,15 @@ public class MainActivity extends Activity implements MotionDetector.Listener {
             if (!resumed) return;
             if (prefs.showIndicator()) flashIndicator();
             if (asleep) wake(); else markActivity();
+        });
+    }
+
+    @Override
+    public void onLevel(float changed, float threshold) {
+        ui.post(() -> {
+            if (!resumed || levelText.getVisibility() != View.VISIBLE) return;
+            levelText.setText(String.format(java.util.Locale.ITALY,
+                    "cambia %.1f%% · soglia %.1f%%", changed * 100f, threshold * 100f));
         });
     }
 

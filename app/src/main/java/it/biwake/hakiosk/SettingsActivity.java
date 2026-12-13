@@ -53,7 +53,7 @@ public class SettingsActivity extends Activity {
         motion = toggle("Risveglia lo schermo quando passa qualcuno", prefs.motionEnabled());
         sensitivity = field("Sensibilità, 1 (bassa) - 10 (alta)",
                 String.valueOf(prefs.sensitivity()), InputType.TYPE_CLASS_NUMBER);
-        indicator = toggle("Mostra un pallino verde quando rileva movimento (per tarare la sensibilità)",
+        indicator = toggle("Modalità taratura: pallino verde quando rileva movimento e percentuale di immagine che cambia",
                 prefs.showIndicator());
 
         section("Sicurezza");

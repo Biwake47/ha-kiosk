@@ -33,11 +33,14 @@ public class MotionDetector {
     public interface Listener {
         /** Chiamato su un thread in background. */
         void onMotion();
+
+        /** Quota dell'immagine cambiata nell'ultima analisi e soglia attuale (per la taratura). */
+        default void onLevel(float changed, float threshold) { }
     }
 
     private static final int GRID_W = 32;
     private static final int GRID_H = 24;
-    private static final int PIXEL_DIFF = 18;        // differenza di luminosità media (0-255) per considerare cambiato un riquadro
+    private static final int PIXEL_DIFF = 20;        // differenza di luminosità media (0-255) per considerare cambiato un riquadro
     private static final long ANALYSIS_INTERVAL_MS = 250;
     private static final long RETRY_MS = 5000;
 
@@ -69,7 +72,7 @@ public class MotionDetector {
     public void ignoreFor(long ms) {
         ignoreUntil = SystemClock.elapsedRealtime() + ms;
         Handler h = bg;
-        if (h != null) h.post(() -> previous = null);
+        if (h != null) h.post(() -> { previous = null; lastOver = false; });
     }
 
     private final Runnable openRunnable = this::openCamera;
@@ -118,6 +121,20 @@ public class MotionDetector {
         return fallback;
     }
 
+    private int antibanding = -1;
+
+    /** 50 Hz se la fotocamera lo supporta, altrimenti automatico, altrimenti niente. */
+    private int chooseAntibanding(CameraCharacteristics c) {
+        int[] modes = c.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_ANTIBANDING_MODES);
+        if (modes == null) return -1;
+        int result = -1;
+        for (int m : modes) {
+            if (m == CameraCharacteristics.CONTROL_AE_ANTIBANDING_MODE_50HZ) return m;
+            if (m == CameraCharacteristics.CONTROL_AE_ANTIBANDING_MODE_AUTO) result = m;
+        }
+        return result;
+    }
+
     private Size chooseSize(CameraCharacteristics c) {
         StreamConfigurationMap map = c.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
         Size best = null;
@@ -147,7 +164,9 @@ public class MotionDetector {
                 Log.w(TAG, "Nessuna fotocamera trovata");
                 return;
             }
-            Size size = chooseSize(mgr.getCameraCharacteristics(id));
+            CameraCharacteristics chars = mgr.getCameraCharacteristics(id);
+            antibanding = chooseAntibanding(chars);
+            Size size = chooseSize(chars);
             reader = ImageReader.newInstance(size.getWidth(), size.getHeight(), ImageFormat.YUV_420_888, 2);
             reader.setOnImageAvailableListener(r -> {
                 Image img = null;
@@ -202,6 +221,8 @@ public class MotionDetector {
                                 CaptureRequest.Builder b = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
                                 b.addTarget(reader.getSurface());
                                 b.set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO);
+                                // Anti-sfarfallio luci (in Italia rete a 50 Hz)
+                                if (antibanding >= 0) b.set(CaptureRequest.CONTROL_AE_ANTIBANDING_MODE, antibanding);
                                 s.setRepeatingRequest(b.build(), null, bg);
                             } catch (Exception e) {
                                 Log.w(TAG, "Avvio cattura fallito", e);
@@ -267,12 +288,29 @@ public class MotionDetector {
         previous = cur;
         if (prev == null || now < ignoreUntil) return;
 
+        // Lo sfarfallio delle luci (50 Hz) crea bande orizzontali che cambiano a ogni fotogramma,
+        // e l'esposizione automatica schiarisce/scurisce tutta l'immagine. Per ogni riga della griglia
+        // si toglie la variazione mediana: resta solo ciò che cambia in una parte della riga, cioè il movimento.
         int changed = 0;
-        for (int i = 0; i < cur.length; i++) {
-            if (Math.abs(cur[i] - prev[i]) > PIXEL_DIFF) changed++;
+        int[] rowDiff = new int[GRID_W];
+        for (int gy = 0; gy < GRID_H; gy++) {
+            int base = gy * GRID_W;
+            for (int gx = 0; gx < GRID_W; gx++) rowDiff[gx] = cur[base + gx] - prev[base + gx];
+            int[] sorted = rowDiff.clone();
+            java.util.Arrays.sort(sorted);
+            int median = (sorted[GRID_W / 2 - 1] + sorted[GRID_W / 2]) / 2;
+            for (int gx = 0; gx < GRID_W; gx++) {
+                if (Math.abs(rowDiff[gx] - median) > PIXEL_DIFF) changed++;
+            }
         }
-        if (changed >= Math.max(1, Math.round(changedFraction * cur.length))) {
-            listener.onMotion();
-        }
+
+        float level = changed / (float) cur.length;
+        listener.onLevel(level, changedFraction);
+        boolean over = changed >= Math.max(2, Math.round(changedFraction * cur.length));
+        // Serve superare la soglia in due analisi di fila: un singolo fotogramma disturbato non conta.
+        if (over && lastOver) listener.onMotion();
+        lastOver = over;
     }
+
+    private boolean lastOver;
 }
