@@ -1,0 +1,53 @@
+plugins {
+    id 'com.android.application'
+}
+
+def runNumber = (System.getenv('GITHUB_RUN_NUMBER') ?: '1').toInteger()
+
+android {
+    namespace 'it.biwake.hakiosk'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'it.biwake.hakiosk'
+        minSdk 26
+        targetSdk 34
+        versionCode runNumber
+        versionName "1.0.${runNumber}"
+    }
+
+    // Chiave fissa, fornita da GitHub Actions tramite i secret KEYSTORE_B64 e KEYSTORE_PASSWORD:
+    // ogni build è firmata uguale, così gli aggiornamenti si installano sopra la versione precedente.
+    // Senza secret si usa la chiave di debug (va bene per provare, non per aggiornare).
+    def ksFile = System.getenv('KEYSTORE_FILE')
+    def ksPass = System.getenv('KEYSTORE_PASSWORD')
+    def hasKey = ksFile && ksPass && file(ksFile).exists()
+
+    signingConfigs {
+        kiosk {
+            if (hasKey) {
+                storeFile file(ksFile)
+                storePassword ksPass
+                keyAlias 'hakiosk'
+                keyPassword ksPass
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig hasKey ? signingConfigs.kiosk : signingConfigs.debug
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    lint {
+        abortOnError false
+        checkReleaseBuilds false
+    }
+}
